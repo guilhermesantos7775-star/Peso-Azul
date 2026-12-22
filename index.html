@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Peso">
+<meta name="theme-color" content="#141611">
+<title>Peso por semana</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#141611;color:#f1f3ea;font:15px -apple-system,system-ui,sans-serif}
+main{max-width:460px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) 14px 50px}
+section{background:#20221d;border:1px solid #31342c;border-radius:18px;padding:20px;margin-bottom:16px}
+h1,h2{margin:0 0 10px;font-size:22px}
+p,.mut{color:#a3a896;font-size:13px;line-height:1.5}
+input{background:#141611;border:1px solid #383b32;color:#f1f3ea;border-radius:11px;padding:12px;font-size:16px;width:100%;min-width:0}
+button{border:0;border-radius:11px;padding:12px 14px;background:#a3e635;color:#141611;font-weight:700;font-size:14px}
+.ghost{background:transparent;border:1px solid #383b32;color:#f1f3ea}
+.del{background:none;color:#e5675c;padding:6px}
+.row{display:flex;gap:8px;margin-top:10px}
+.big{font-size:72px;font-weight:800;line-height:1}
+.pill{background:#a3e635;color:#141611;border-radius:20px;padding:5px 12px;font-weight:700;font-size:13px;margin-left:10px;vertical-align:14px}
+.bar{height:12px;background:#40433a;border-radius:9px;margin-top:8px;overflow:hidden}
+.bar div{height:100%;background:#a3e635}
+.split{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;margin-top:12px}
+.cal button{aspect-ratio:1;padding:0;border-radius:50%;background:transparent;color:#f1f3ea;font-weight:500;line-height:1.1}
+.cal button.parc{background:#a3e635;color:#141611;font-weight:700}
+.cal button.full{background:#4d7c0f;color:#fff;font-weight:700}
+.cal button.sel{outline:2px solid #fff}
+.cal small{display:block;font-size:9px}
+.ex{display:flex;gap:12px;align-items:center;border:1px solid #31342c;background:#141611;border-radius:11px;padding:13px;margin-top:8px}
+.ex input{width:22px;height:22px;accent-color:#a3e635;flex:none}
+.ex b{color:#a3e635}
+svg{width:100%;display:block}
+li{display:flex;justify-content:space-between;gap:8px;align-items:center;list-style:none}
+ul{padding:0;margin:8px 0 0}
+</style>
+</head>
+<body>
+<main>
+<section id="top"></section>
+<section><h2>Evolução</h2><div id="chart"></div><ul id="hist"></ul></section>
+<section><h2>Registrar pesagem</h2>
+<div class="row"><input type="date" id="pd" aria-label="Data"><input id="pv" inputmode="decimal" placeholder="Peso (kg)"></div>
+<div class="row"><input id="po" placeholder="Observação (opcional)"></div>
+<div class="row"><button id="ps">Salvar pesagem</button></div></section>
+<section><h2>Treinos</h2><div class="mut" id="count"></div>
+<div class="split" style="margin-top:12px"><button class="ghost" id="prev">‹</button><b id="month"></b><button class="ghost" id="next">›</button></div>
+<div class="cal" id="cal"></div>
+<p>Verde escuro = treino completo ou corrida · verde claro = parcial</p>
+<hr style="border-color:#31342c">
+<div id="day"></div></section>
+<section><h2>Meta de peso</h2><div class="mut" id="gtxt"></div>
+<div class="row"><input id="gv" inputmode="decimal" placeholder="65,0"><button id="gs">Salvar</button><button class="del" id="gr">Remover</button></div></section>
+<section><h2>Backup</h2><p>Os dados ficam só neste aparelho. Baixe uma cópia de vez em quando.</p>
+<div class="row"><button id="exp">Baixar backup</button><button class="ghost" id="imp">Restaurar</button></div>
+<input type="file" id="file" accept=".json,application/json" hidden></section>
+</main>
+<script>
+const EX=["Agachamento","Flexão de braço","Remada com halter","Afundo","Rosca direta","Desenvolvimento com halter","Tríceps francês","Prancha","Abdominais"];
+const KEY="peso-semana";
+const seed={goal:65,weights:{"2026-12-05":{kg:61},"2026-12-08":{kg:61.25}},days:{"2026-12-04":{old:2},"2026-12-06":{old:2},"2026-12-07":{old:6},"2026-12-09":{old:2}}};
+let S=seed;
+try{S=JSON.parse(localStorage.getItem(KEY))||seed}catch(e){}
+const $=i=>document.getElementById(i);
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){alert("Não foi possível salvar neste navegador.")}};
+const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const dt=k=>new Date(k+"T12:00");
+const nice=k=>dt(k).toLocaleDateString("pt-BR",{weekday:"short",day:"numeric",month:"short"});
+const kg=n=>n.toLocaleString("pt-BR",{minimumFractionDigits:1,maximumFractionDigits:1});
+const num=s=>{const n=Number(String(s).trim().replace(",","."));return n>0&&n<400?n:null};
+let sel=iso(new Date()),view=dt(sel);view.setDate(1);
+const done=d=>d?(d.ex&&d.ex.length)||d.old||0:0;
+const status=d=>!d?"":(d.run||done(d)===EX.length)?"full":done(d)?"parc":"";
+
+function weights(){
+ const ks=Object.keys(S.weights).sort();
+ if(!ks.length){$("top").innerHTML="<p>Registre a primeira pesagem.</p>";$("chart").innerHTML=$("hist").innerHTML="";}
+ else{
+  const first=S.weights[ks[0]].kg,last=S.weights[ks.at(-1)].kg,diff=last-first;
+  let h=`<div class="mut">Meta: ganhar peso e musculatura</div><div><span class="big">${kg(last)}</span> kg<span class="pill">${diff>=0?"+":""}${kg(diff)} kg no total</span></div><p>Última pesagem: ${nice(ks.at(-1))} · começou em ${kg(first)} kg</p>`;
+  if(S.goal){const p=S.goal===first?100:Math.max(0,Math.min(100,(last-first)/(S.goal-first)*100));
+   h+=`<div class="split"><span>Meta: <b>${kg(S.goal)} kg</b></span><span>${S.goal>last?"faltam <b>"+kg(S.goal-last)+" kg</b>":"meta alcançada"}</span></div><div class="bar"><div style="width:${p}%"></div></div>`}
+  $("top").innerHTML=h;
+  const v=ks.map(k=>S.weights[k].kg),lo=Math.min(...v)-1,hi=Math.max(...v)+1;
+  const t0=dt(ks[0]),span=dt(ks.at(-1))-t0;
+  const x=k=>span?44+(dt(k)-t0)/span*260:174,y=n=>140-(n-lo)/(hi-lo)*130;
+  $("chart").innerHTML=`<svg viewBox="0 0 320 165">${[lo,(lo+hi)/2,hi].map(n=>`<line x1="40" x2="312" y1="${y(n)}" y2="${y(n)}" stroke="#383b32" stroke-dasharray="4"/><text x="0" y="${y(n)+4}" fill="#a3a896" font-size="11">${kg(n)}</text>`).join("")}<polyline fill="none" stroke="#a3e635" stroke-width="3" points="${ks.map(k=>x(k)+","+y(S.weights[k].kg)).join(" ")}"/>${ks.map(k=>`<circle cx="${x(k)}" cy="${y(S.weights[k].kg)}" r="4" fill="#a3e635"/>`).join("")}<text x="40" y="160" fill="#a3a896" font-size="11">${nice(ks[0])}</text><text x="312" y="160" text-anchor="end" fill="#a3a896" font-size="11">${nice(ks.at(-1))}</text></svg>`;
+  $("hist").innerHTML="";
+  [...ks].reverse().forEach(k=>{const li=document.createElement("li"),s=document.createElement("span"),b=document.createElement("button");
+   s.textContent=`${nice(k)} · ${kg(S.weights[k].kg)} kg ${S.weights[k].note?"· "+S.weights[k].note:""}`;s.className="mut";
+   b.textContent="Excluir";b.className="del";b.onclick=()=>{if(confirm("Excluir esta pesagem?")){delete S.weights[k];save();weights()}};
+   li.append(s,b);$("hist").append(li)});
+ }
+ $("gtxt").textContent=S.goal?`Sua meta atual é ${kg(S.goal)} kg.`:"Sem meta definida.";
+}
+
+function calendar(){
+ const y=view.getFullYear(),m=view.getMonth(),pre=iso(view).slice(0,7);
+ $("month").textContent=view.toLocaleDateString("pt-BR",{month:"long",year:"numeric"});
+ const n=Object.keys(S.days).filter(k=>k.startsWith(pre)&&status(S.days[k])).length;
+ $("count").textContent=`${n} treino${n===1?"":"s"} neste mês`;
+ const c=$("cal");c.innerHTML=["Seg","Ter","Qua","Qui","Sex","Sáb","Dom"].map(d=>`<span class="mut">${d}</span>`).join("")+"<span></span>".repeat((view.getDay()+6)%7);
+ for(let i=1;i<=new Date(y,m+1,0).getDate();i++){
+  const k=iso(new Date(y,m,i,12)),d=S.days[k],b=document.createElement("button");
+  b.className=status(d)+(k===sel?" sel":"");
+  const sub=d&&d.run?d.run+" min":status(d)==="full"?"✓":done(d)?done(d)+"/"+EX.length:"";
+  b.innerHTML=i+(sub?`<small>${sub}</small>`:"");
+  b.onclick=()=>{sel=k;calendar()};c.append(b);
+ }
+ day();
+}
+
+function day(){
+ const d=S.days[sel]||{},ex=d.ex||[];
+ $("day").innerHTML=`<div class="split"><h2>${nice(sel)}</h2><span class="mut">${status(d)==="full"?"Completo":status(d)?"Parcial":"Sem treino"}</span></div>`+
+ (d.old&&!ex.length?`<p>${d.old} de 9 recuperados do print. Marcar um exercício substitui esse número.</p>`:"")+
+ EX.map((e,i)=>`<label class="ex"><input type="checkbox" data-i="${i}" ${ex.includes(i)?"checked":""}><b>${i+1}</b>${e}</label>`).join("")+
+ `<div class="row"><button id="all">Fiz todo o treino</button></div><h2 style="margin-top:20px">Corrida</h2><p>A corrida sozinha já conta como treino completo do dia.</p><div class="row"><input id="run" inputmode="numeric" placeholder="Tempo (min)" value="${d.run||""}"><button id="rs">Salvar corrida</button></div>`;
+ const put=o=>{S.days[sel]={...d,...o};save();calendar()};
+ $("day").querySelectorAll("[data-i]").forEach(c=>c.onchange=()=>{
+  const i=+c.dataset.i;put({ex:c.checked?[...ex,i]:ex.filter(x=>x!==i),old:0})});
+ $("all").onclick=()=>put({ex:EX.map((_,i)=>i),old:0});
+ $("rs").onclick=()=>put({run:parseInt($("run").value,10)||0});
+}
+
+$("pd").value=iso(new Date());
+$("ps").onclick=()=>{const v=num($("pv").value),k=$("pd").value;if(!v||!k)return alert("Informe data e peso.");
+ S.weights[k]={kg:v,note:$("po").value.trim()};save();$("pv").value=$("po").value="";weights()};
+$("gs").onclick=()=>{const v=num($("gv").value);if(!v)return;S.goal=v;$("gv").value="";save();weights()};
+$("gr").onclick=()=>{S.goal=null;save();weights()};
+$("prev").onclick=()=>{view.setMonth(view.getMonth()-1);calendar()};
+$("next").onclick=()=>{view.setMonth(view.getMonth()+1);calendar()};
+$("exp").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:"application/json"}));a.download="backup peso.json";a.click()};
+$("imp").onclick=()=>$("file").click();
+$("file").onchange=async e=>{try{const o=JSON.parse(await e.target.files[0].text());if(!o.weights||!o.days)throw 0;S=o;save();weights();calendar()}catch(x){alert("Arquivo de backup inválido.")}e.target.value=""};
+weights();calendar();
+</script>
+</body>
+</html>
